@@ -1,0 +1,369 @@
+/**
+ * E-Modul Siaga Bencana: Google Apps Script (basis data Google Sheet + tampilan e-modul)
+ * Membaca Penjelasan, Memahami Sebab-Akibat, Memilih Tindakan
+ * Penyusun: Wulan Gustiani (2300956), PBSI FPBS Universitas Pendidikan Indonesia, 2026
+ *
+ * Berkas di proyek Apps Script (8):
+ *   Code.gs         basis data (Google Sheet) dan server e-modul
+ *   Shim.html       penyesuai Apps Script, data umum, gambar umum, dan data Unit I
+ *   Index.html      tampilan dan logika e-modul (termasuk mode guru: Data Jawaban Siswa)
+ *   Unit2.html      data Unit II Tanah Longsor
+ *   Unit3.html      data Unit III Kebakaran Hutan dan Lahan
+ *   ImgUnit1.html   gambar Unit I
+ *   ImgUnit2.html   gambar Unit II
+ *   ImgUnit3.html   gambar Unit III
+ *
+ * Cara memasang:
+ *   1. Di script.google.com, hapus semua berkas lama selain Code.gs.
+ *   2. Buka setiap berkas .txt dengan Notepad, salin seluruh isinya (Ctrl+A, Ctrl+C).
+ *      Tempel isi "Code.gs.txt" ke Code.gs. Buat 7 berkas lewat + > HTML dengan nama persis
+ *      Shim, Index, Unit2, Unit3, ImgUnit1, ImgUnit2, ImgUnit3 (tanpa .html), lalu tempel isinya.
+ *   3. Simpan. Pilih fungsi siapkanDatabase > Jalankan > izinkan akses. Lalu jalankan tesKirim.
+ *   4. Terapkan > Deployment baru > Aplikasi web (Jalankan sebagai: Saya; Yang memiliki akses: Siapa saja).
+ *   5. Alamat /exec dipakai dua cara:
+ *      a. dibuka langsung sebagai e-modul, dan/atau
+ *      b. ditempel ke API_URL di index.html versi GitHub, sehingga e-modul di GitHub
+ *         menyimpan dan membaca data dari Google Sheet ini.
+ *
+ * Basis data (dibuat otomatis):
+ *   Data Siswa   satu baris per siswa: nama, kelas, waktu mulai, terakhir aktif, lama belajar, progres,
+ *                nilai tiap unit, jumlah jawaban, dan seluruh jawaban (dibaca oleh mode guru)
+ *   Rekap Siswa  satu baris per siswa per unit (diperbarui otomatis)
+ *   Log Jawaban  setiap jawaban dan setiap perubahan jawaban beserta waktunya
+ *
+ * Kata sandi guru di bawah (SANDI_GURU) harus sama dengan kata sandi masuk guru di e-modul.
+ * Setelah mengubah kode, perbarui deployment: Terapkan > Kelola deployment > Edit > Versi baru.
+ */
+
+// Biarkan kosong: basis data dibuat otomatis oleh siapkanDatabase().
+// Isi dengan ID Google Sheet bila ingin memakai spreadsheet yang sudah ada
+// (ID adalah bagian alamat di antara /d/ dan /edit).
+const SHEET_ID = '';
+const NAMA_SHEET = 'Rekap Siswa';
+const NAMA_DATA = 'Data Siswa';
+const NAMA_LOG = 'Log Jawaban';
+const SANDI_GURU = 'siaga2026';   // samakan dengan kata sandi guru di e-modul
+const NAMA_FILE_DATABASE = 'Rekap E-Modul Siaga Bencana';
+const KOLOM = [
+  ['waktu', 'Waktu diterima'], ['nama', 'Nama'], ['kelas', 'Kelas'], ['unit', 'Unit'],
+  ['nilai', 'Nilai Ayo Mencoba'], ['pg_benar', 'PG benar'], ['skor_uraian', 'Skor uraian (diri)'],
+  ['jawaban_pg', 'Jawaban PG 1–8'], ['bukti_pg', 'Bukti teks PG'], ['uraian', 'Jawaban uraian 9–11'],
+  ['kuis', 'Kuis sisipan'], ['jalur', 'Jalur skenario video'], ['solusi', 'Solusi dicapai'],
+  ['keputusan', 'Keputusan terbaik & alasan'], ['pendukung', 'Kalimat teks pendukung'],
+  ['judul', 'Judul karya DS'], ['bentuk', 'Bentuk karya'], ['naskah', 'Naskah narasi'], ['kata', 'Jumlah kata'],
+  ['rancangan', 'Rancangan tampilan'], ['rubrik', 'Rubrik penilaian diri'], ['nilai_karya', 'Nilai karya (diri)'],
+  ['refleksi', 'Refleksi'], ['lainnya', 'Jawaban lain (membaca, materi)']
+];
+
+/* ======================= Dijalankan dari editor ======================= */
+
+/** Jalankan sekali dari editor: menyiapkan Google Sheet rekap dan menampilkan alamatnya di log. */
+function siapkanDatabase() {
+  const sh = ambilSheet_();
+  sheetData_(); sheetLog_();
+  const url = sh.getParent().getUrl();
+  Logger.log('Basis data siap: ' + url);
+  Logger.log('Sheet: ' + NAMA_SHEET + ' | jumlah baris data: ' + Math.max(0, sh.getLastRow() - 1));
+  if (!cekBerkas().length) { const h = susunHalaman_(); Logger.log(h.indexOf('<?') < 0 ? 'Halaman e-modul tersusun utuh (' + Math.round(h.length / 1024) + ' KB).' : 'Masih ada perintah <? yang belum terganti.'); }
+  return url;
+}
+
+/** Jalankan dari editor: mengirim satu baris uji ke sheet rekap. */
+function tesKirim() {
+  const kini = new Date().toISOString();
+  simpanProgres({
+    id: 'uji coba|uji', nama: 'UJI COBA (boleh dihapus)', kelas: 'UJI', mulai: kini, terakhir: kini, detik: 60,
+    progres: 5, nilai: ['', '', ''], jumlah: 1,
+    rinci: [[1, 'Ayo Mencoba', 'PG 1. Contoh soal', 'B. Contoh jawaban', 'benar', kini]],
+    unit: [{ nama: 'UJI COBA (boleh dihapus)', kelas: 'UJI', unit: 'Unit I Gempa Bumi', pg_benar: '1/8', jawaban_pg: '1:B (benar)' }, null, null]
+  }, [[kini, 1, 'Ayo Mencoba', 'PG 1. Contoh soal', 'B. Contoh jawaban', 'benar']]);
+  Logger.log('Data uji terkirim ke: ' + alamatSheet_());
+  Logger.log('Data yang dibaca mode guru: ' + ambilDataSiswa(SANDI_GURU).length + ' siswa');
+}
+
+/** Jalankan dari editor: memeriksa apakah ketujuh berkas e-modul sudah ditempel. */
+function cekBerkas() {
+  const kurang = BAGIAN.filter(function (n) { try { isiBerkas_(n); return false; } catch (e) { return true; } });
+  Logger.log(kurang.length ? 'Berkas belum ada: ' + kurang.join(', ') : 'Ketujuh berkas e-modul lengkap. Versi kode: ' + VERSI_KODE);
+  return kurang;
+}
+
+/* ============================ Aplikasi web ============================ */
+
+const VERSI_KODE = '2026-12-07 versi 3';
+
+// Bagian e-modul: berkas HTML bernama sama (atau fungsi berkas_Nama_() bila dibuat sebagai Skrip).
+const BAGIAN = ['Index', 'Shim', 'Unit2', 'Unit3', 'ImgUnit1', 'ImgUnit2', 'ImgUnit3'];
+/* Membaca isi berkas apa adanya (tanpa diproses), supaya tidak ada bagian yang hilang atau berubah. */
+function isiBerkas_(nama) {
+  if (BAGIAN.indexOf(nama) < 0) throw new Error('Berkas ' + nama + ' tidak dikenal.');
+  const fn = globalThis['berkas_' + nama + '_'];
+  if (typeof fn === 'function') return fn();
+  try {
+    return HtmlService.createTemplateFromFile(nama).getRawContent();
+  } catch (err) {
+    throw new Error('Berkas ' + nama + ' belum ada atau belum disimpan.');
+  }
+}
+
+/* Menyusun halaman e-modul utuh: isi Index + semua berkas bagian + alamat spreadsheet. */
+function susunHalaman_() {
+  const url = JSON.stringify(alamatSheet_()).replace(/</g, '\\u003c');
+  return isiBerkas_('Index')
+    .replace(/<\?!=\s*include\(\s*['"](\w+)['"]\s*\)\s*;?\s*\?>/g, function (m, nama) { return isiBerkas_(nama); })
+    .replace(/<\?!=\s*JSON\.stringify\(\s*sheetUrl\s*\)\s*;?\s*\?>/g, function () { return url; });
+}
+
+/** Dipanggil dari dalam Index untuk menyisipkan berkas lain. */
+function include(nama) {
+  return isiBerkas_(nama);
+}
+
+/**
+ * GET:
+ *   tanpa parameter        -> menampilkan e-modul
+ *   ?aksi=cek              -> uji basis data (JSON)
+ *   ?id=..&i=..&n=..&d=..  -> menerima rekap lewat tautan (dipakai e-modul yang di-hosting di GitHub)
+ */
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.aksi === 'cek') return json_({ ok: true, versi: VERSI_KODE, sheet: alamatSheet_(), berkasKurang: cekBerkas(), waktu: new Date() });
+  if (p.d) return terimaPotongan_(p);
+  const kurang = cekBerkas();
+  if (kurang.length) return halaman_('E-modul belum lengkap', 'Berkas berikut belum ada di proyek Apps Script: ' + kurang.join(', ') + '.', false);
+  const out = HtmlService.createHtmlOutput(susunHalaman_())
+    .setTitle('E-Modul Siaga Bencana')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  if (!e) Logger.log('doGet berjalan baik. Untuk melihat e-modul, buka Terapkan > Uji deployment, lalu buka alamat aplikasi web.');
+  return out;
+}
+
+/**
+ * POST (dipakai e-modul yang di-hosting di GitHub), isi berupa JSON:
+ *   { aksi: 'simpan', p: {...}, ev: [...] }  -> menyimpan jawaban siswa
+ *   { aksi: 'data', sandi: '...' }           -> mengirim seluruh data siswa ke mode guru
+ */
+function doPost(e) {
+  try {
+    const b = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (b.aksi === 'simpan') return json_(simpanProgres(b.p, b.ev || []));
+    if (b.aksi === 'data') return json_({ ok: true, data: ambilDataSiswa(b.sandi), sheet: alamatSheet_() });
+    simpanRekap(b);
+    return json_({ ok: true });
+  } catch (err) {
+    return json_({ ok: false, pesan: String((err && err.message) || err) });
+  }
+}
+
+/** Dipanggil tombol "Kirim ke spreadsheet guru": menyimpan satu baris rekap. */
+function simpanRekap(data) {
+  if (!data || typeof data !== 'object') throw new Error('Data rekap kosong.');
+  if (!String(data.nama || '').trim()) throw new Error('Nama siswa kosong.');
+  data.waktu = new Date();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    ambilSheet_().appendRow(KOLOM.map(function (k) { return aman_(data[k[0]]); }));
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true };
+}
+
+/** Dipanggil e-modul siswa secara otomatis setiap ada jawaban baru atau berubah. */
+function simpanProgres(p, ev) {
+  if (!p || typeof p !== 'object') throw new Error('Data kosong.');
+  const nama = String(p.nama || '').trim(), kelas = String(p.kelas || '').trim();
+  if (!nama) throw new Error('Nama siswa kosong.');
+  const id = (nama + '|' + kelas).toLowerCase();
+  p.id = id;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    // 1) Data Siswa: satu baris per siswa
+    const sd = sheetData_();
+    const json = JSON.stringify(p);
+    const potong = [];
+    for (let i = 0; i < json.length; i += 45000) potong.push(json.slice(i, i + 45000));
+    const n = p.nilai || [];
+    const baris = [id, aman_(nama), aman_(kelas), waktu_(p.mulai), waktu_(p.terakhir), Math.round((+p.detik || 0) / 60),
+      +p.progres || 0, nil_(n[0]), nil_(n[1]), nil_(n[2]), +p.jumlah || 0, new Date(), potong.length].concat(potong);
+    tulisBaris_(sd, id, baris);
+    // 2) Rekap Siswa: satu baris per siswa per unit
+    const sr = ambilSheet_();
+    (p.unit || []).forEach(function (u, i) {
+      if (!u || !adaIsi_(u)) return;
+      u.waktu = new Date();
+      tulisBaris_(sr, null, KOLOM.map(function (k) { return aman_(u[k[0]]); }), function (r) {
+        return String(r[1]).toLowerCase() === nama.toLowerCase() && String(r[2]).toLowerCase() === kelas.toLowerCase() && String(r[3]) === String(u.unit);
+      });
+    });
+    // 3) Log Jawaban: setiap jawaban/perubahan
+    if (ev && ev.length) {
+      const sl = sheetLog_();
+      const rows = ev.map(function (e) {
+        return [waktu_(e[0]), aman_(nama), aman_(kelas), e[1] ? 'Unit ' + ['', 'I', 'II', 'III'][e[1]] : 'Umum', aman_(e[2]), aman_(e[3]), aman_(e[4]), aman_(e[5])];
+      });
+      sl.getRange(sl.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, waktu: new Date().toISOString() };
+}
+
+/** Dipanggil mode guru: mengembalikan seluruh data siswa. */
+function ambilDataSiswa(sandi) {
+  if (String(sandi || '') !== SANDI_GURU) throw new Error('Kata sandi guru tidak cocok dengan SANDI_GURU di Code.gs. Keluar, lalu masuk lagi sebagai guru.');
+  const sh = sheetData_();
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const v = sh.getRange(2, 1, n - 1, sh.getLastColumn()).getValues();
+  const L = [];
+  v.forEach(function (r) {
+    const k = +r[12] || 0;
+    if (!k) return;
+    try { L.push(JSON.parse(r.slice(13, 13 + k).join(''))); } catch (e) { /* baris rusak dilewati */ }
+  });
+  return L;
+}
+
+function sheetData_() {
+  const ss = bukaSpreadsheet_();
+  let sh = ss.getSheetByName(NAMA_DATA);
+  if (!sh) sh = ss.insertSheet(NAMA_DATA);
+  if (sh.getLastRow() === 0) {
+    const h = ['ID', 'Nama', 'Kelas', 'Mulai', 'Terakhir aktif', 'Lama belajar (menit)', 'Progres (%)', 'Nilai Unit I', 'Nilai Unit II', 'Nilai Unit III',
+      'Jumlah jawaban', 'Disimpan', 'Bagian data', 'Data lengkap (jangan diubah)'];
+    sh.appendRow(h);
+    sh.getRange(1, 1, 1, h.length).setFontWeight('bold').setBackground('#FFD54A').setFontColor('#3B2A12');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function sheetLog_() {
+  const ss = bukaSpreadsheet_();
+  let sh = ss.getSheetByName(NAMA_LOG);
+  if (!sh) sh = ss.insertSheet(NAMA_LOG);
+  if (sh.getLastRow() === 0) {
+    const h = ['Waktu dijawab', 'Nama', 'Kelas', 'Unit', 'Bagian', 'Soal / isian', 'Jawaban', 'Status'];
+    sh.appendRow(h);
+    sh.getRange(1, 1, 1, h.length).setFontWeight('bold').setBackground('#FFD54A').setFontColor('#3B2A12');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/* Menimpa baris yang cocok (ID di kolom A, atau fungsi cocok) atau menambah baris baru. */
+function tulisBaris_(sh, id, baris, cocok) {
+  const n = sh.getLastRow();
+  let r = 0;
+  if (n > 1) {
+    if (id) {
+      const f = sh.getRange(2, 1, n - 1, 1).createTextFinder(id).matchEntireCell(true).findNext();
+      if (f) r = f.getRow();
+    } else {
+      const v = sh.getRange(2, 1, n - 1, Math.min(4, sh.getLastColumn())).getValues();
+      for (let i = 0; i < v.length; i++) if (cocok(v[i])) { r = i + 2; break; }
+    }
+  }
+  if (r) {
+    const lama = sh.getLastColumn();
+    if (lama > baris.length) sh.getRange(r, baris.length + 1, 1, lama - baris.length).clearContent();
+    sh.getRange(r, 1, 1, baris.length).setValues([baris]);
+  } else {
+    sh.getRange(n + 1, 1, 1, baris.length).setValues([baris]);
+  }
+}
+
+function adaIsi_(u) {
+  if (/:[A-D]/.test(String(u.jawaban_pg || ''))) return true;
+  if (/\d+\. (?!\(kosong\))/.test(String(u.uraian || ''))) return true;
+  return ['bukti_pg', 'jalur', 'keputusan', 'judul', 'naskah', 'refleksi', 'lainnya'].some(function (k) { return String(u[k] || '').trim() !== ''; });
+}
+function waktu_(s) { if (!s) return ''; const d = new Date(s); return isNaN(d) ? String(s) : d; }
+function nil_(x) { return x === '' || x === null || x === undefined ? '' : x; }
+
+/* =========================== Basis data =========================== */
+
+function bukaSpreadsheet_() {
+  if (SHEET_ID) return SpreadsheetApp.openById(SHEET_ID);
+  let aktif = null;
+  try { aktif = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { aktif = null; }
+  if (aktif) return aktif;                                   // proyek dibuat dari Google Sheet
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('DATABASE_ID');
+  if (id) {
+    try { return SpreadsheetApp.openById(id); } catch (e) { /* file terhapus: buat ulang */ }
+  }
+  const baru = SpreadsheetApp.create(NAMA_FILE_DATABASE);   // proyek berdiri sendiri
+  props.setProperty('DATABASE_ID', baru.getId());
+  return baru;
+}
+
+function alamatSheet_() {
+  try { return bukaSpreadsheet_().getUrl(); } catch (e) { return ''; }
+}
+
+function ambilSheet_() {
+  const ss = bukaSpreadsheet_();
+  let sh = ss.getSheetByName(NAMA_SHEET);
+  if (!sh) {
+    const kosong = ss.getSheets().length === 1 && ss.getSheets()[0].getLastRow() === 0 ? ss.getSheets()[0] : null;
+    sh = kosong ? kosong.setName(NAMA_SHEET) : ss.insertSheet(NAMA_SHEET);
+  }
+  if (sh.getLastRow() === 0) {
+    sh.appendRow(KOLOM.map(function (k) { return k[1]; }));
+    sh.getRange(1, 1, 1, KOLOM.length).setFontWeight('bold').setBackground('#FFD54A').setFontColor('#3B2A12');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+// Mencegah isian siswa terbaca sebagai rumus.
+function aman_(v) {
+  if (v === undefined || v === null) return '';
+  if (v instanceof Date || typeof v === 'number') return v;
+  const s = String(v).slice(0, 45000);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+
+/* Rekap panjang lewat tautan dikirim dalam beberapa potongan; potongan disatukan lewat cache. */
+function terimaPotongan_(p) {
+  const n = Math.max(1, Number(p.n) || 1), i = Number(p.i) || 1, id = String(p.id || '').slice(0, 40);
+  let teks = p.d;
+  if (n > 1) {
+    const cache = CacheService.getScriptCache();
+    cache.put(id + '_' + i, p.d, 21600);
+    const bagian = [];
+    for (let k = 1; k <= n; k++) {
+      const x = cache.get(id + '_' + k);
+      if (x === null) return halaman_('Bagian ' + i + ' dari ' + n + ' diterima', 'Kembali ke e-modul dan klik tombol kirim bagian berikutnya.', true);
+      bagian.push(x);
+    }
+    teks = bagian.join('');
+    for (let k = 1; k <= n; k++) cache.remove(id + '_' + k);
+  }
+  let data;
+  try { data = JSON.parse(teks); } catch (err) {
+    return halaman_('Data tidak terbaca', 'Kembali ke e-modul, lalu kirim ulang.', false);
+  }
+  try { simpanRekap(data); } catch (err) {
+    return halaman_('Belum terkirim', String((err && err.message) || err), false);
+  }
+  return halaman_('Terkirim', 'Rekap ' + (data.unit || '') + ' atas nama ' + (data.nama || '-') + ' (' + (data.kelas || '-') + ') sudah masuk ke spreadsheet guru. Tab ini boleh ditutup.', true);
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function halaman_(judul, pesan, ok) {
+  const esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  const html = '<div style="font-family:Arial,sans-serif;max-width:520px;margin:40px auto;padding:24px;border-radius:14px;background:#FFF6D6;border-left:8px solid ' +
+    (ok ? '#2E7D32' : '#B3261E') + ';color:#3B2A12"><h2 style="margin-top:0">' + esc(judul) + '</h2><p>' + esc(pesan) + '</p><p style="font-size:13px">E-Modul Siaga Bencana</p></div>';
+  return HtmlService.createHtmlOutput(html).setTitle('Siaga Bencana: ' + judul)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
